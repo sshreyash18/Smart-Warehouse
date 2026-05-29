@@ -1,0 +1,1105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SmartWarehouse — Live Tracker</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Syne:wght@400;700;800&display=swap');
+  :root {
+    --bg:#0a0c10;--surface:#111318;--surface2:#181c24;--border:#1f2535;
+    --accent-a:#3b82f6;--accent-b:#22c55e;--accent-warn:#f59e0b;--accent-red:#ef4444;
+    --text:#e8eaf0;--text-dim:#6b7280;--mono:'Space Mono',monospace;--sans:'Syne',sans-serif;--radius:8px;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;}
+  body{background:var(--bg);color:var(--text);font-family:var(--sans);height:100vh;overflow:hidden;display:flex;flex-direction:column;}
+  header{display:flex;align-items:center;gap:16px;padding:10px 20px;border-bottom:1px solid var(--border);background:var(--surface);flex-shrink:0;}
+  .logo{font-size:1.1rem;font-weight:800;letter-spacing:-0.5px;}.logo span{color:var(--accent-a);}
+  .badge{font-family:var(--mono);font-size:0.6rem;padding:2px 8px;border-radius:99px;border:1px solid;}
+  .badge.live{color:var(--accent-b);border-color:var(--accent-b);animation:pulse 2s infinite;}
+  .badge.offline{color:var(--accent-red);border-color:var(--accent-red);}
+  header .stats{margin-left:auto;display:flex;gap:20px;}
+  .stat-chip{display:flex;flex-direction:column;align-items:flex-end;}
+  .stat-chip .val{font-size:1rem;font-weight:700;font-family:var(--mono);}
+  .stat-chip .lbl{font-size:0.58rem;color:var(--text-dim);text-transform:uppercase;letter-spacing:1px;}
+  .main{display:grid;grid-template-columns:300px 1fr 280px;flex:1;overflow:hidden;}
+  .panel{background:var(--surface);border-right:1px solid var(--border);display:flex;flex-direction:column;overflow:hidden;}
+  .panel-header{padding:12px 16px;border-bottom:1px solid var(--border);font-weight:700;font-size:0.7rem;text-transform:uppercase;letter-spacing:1.5px;color:var(--text-dim);display:flex;align-items:center;gap:8px;}
+  .panel-body{flex:1;overflow-y:auto;padding:12px;}
+  .panel-body::-webkit-scrollbar{width:3px;}.panel-body::-webkit-scrollbar-thumb{background:var(--border);border-radius:2px;}
+  .zone-card{border-radius:var(--radius);border:1px solid var(--border);background:var(--surface2);margin-bottom:10px;overflow:hidden;}
+  .zone-header{padding:8px 12px;display:flex;align-items:center;gap:8px;}
+  .zone-dot{width:8px;height:8px;border-radius:50%;flex-shrink:0;}
+  .zone-name{font-weight:700;font-size:0.8rem;}.zone-count{margin-left:auto;font-family:var(--mono);font-size:0.7rem;color:var(--text-dim);}
+  .zone-items{padding:0 12px 10px;}
+  .item-chip{display:flex;align-items:center;gap:7px;padding:5px 8px;border-radius:6px;background:var(--bg);margin-bottom:5px;border:1px solid var(--border);font-size:0.75rem;transition:border-color 0.3s;}
+  .item-chip.flash{border-color:var(--accent-warn);animation:flashItem 1s ease;}
+  .item-chip .item-name{font-weight:600;}.item-chip .item-time{margin-left:auto;font-family:var(--mono);font-size:0.6rem;color:var(--text-dim);}
+  .empty-zone{color:var(--text-dim);font-size:0.72rem;font-style:italic;padding:4px 0;}
+  .center-area{display:flex;flex-direction:column;overflow:hidden;}
+  .tab-bar{display:flex;border-bottom:1px solid var(--border);background:var(--surface);flex-shrink:0;}
+  .tab{padding:10px 18px;font-size:0.7rem;font-weight:700;text-transform:uppercase;letter-spacing:1px;cursor:pointer;color:var(--text-dim);border-bottom:2px solid transparent;transition:all 0.2s;}
+  .tab:hover{color:var(--text);}.tab.active{color:var(--accent-a);border-bottom-color:var(--accent-a);}
+  #view-camera{flex:1;display:flex;align-items:center;justify-content:center;background:#000;position:relative;overflow:hidden;}
+  #view-camera img{max-width:100%;max-height:100%;object-fit:contain;}
+  .camera-overlay{position:absolute;bottom:10px;left:10px;background:rgba(0,0,0,0.7);border-radius:5px;padding:5px 9px;font-family:var(--mono);font-size:0.62rem;color:var(--text-dim);}
+  #no-signal{display:flex;flex-direction:column;align-items:center;gap:8px;color:var(--text-dim);}
+  #no-signal .ns-icon{font-size:2.5rem;opacity:0.3;}
+  #view-map{flex:1;padding:16px;overflow:hidden;}
+  .warehouse-map{width:100%;height:100%;position:relative;border-radius:var(--radius);border:1px solid var(--border);overflow:hidden;}
+  .zone-region{position:absolute;top:0;bottom:0;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;padding:12px;}
+  .zone-divider{position:absolute;top:8%;bottom:8%;left:50%;width:2px;background:var(--border);transform:translateX(-50%);}
+  .map-item-marker{position:absolute;transform:translate(-50%,-50%);background:var(--surface);border:2px solid var(--accent-warn);border-radius:6px;padding:3px 7px;font-size:0.68rem;font-weight:700;white-space:nowrap;transition:all 0.5s cubic-bezier(0.34,1.56,0.64,1);box-shadow:0 0 10px rgba(245,158,11,0.3);}
+
+  /* ── 3D View ── */
+  #view-3d{flex:1;overflow:hidden;position:relative;background:#000;}
+  #three-canvas{width:100%;height:100%;display:block;}
+
+  /* Depth thumbnail */
+  .depth-thumb{position:absolute;top:10px;right:10px;border-radius:6px;border:1px solid var(--border);overflow:hidden;background:var(--surface);}
+  .depth-thumb img{display:block;width:160px;height:90px;object-fit:cover;}
+  .depth-thumb-label{font-family:var(--mono);font-size:0.56rem;color:var(--text-dim);padding:3px 8px;text-align:center;background:var(--surface);}
+
+  /* 3D control panel */
+  .three-panel{position:absolute;bottom:0;left:0;right:0;background:rgba(10,12,16,0.88);backdrop-filter:blur(10px);border-top:1px solid var(--border);padding:10px 16px;display:flex;align-items:center;gap:16px;flex-wrap:wrap;}
+  .ctrl-btn{padding:5px 12px;border-radius:20px;border:1px solid var(--border);background:transparent;font-family:var(--mono);font-size:0.65rem;cursor:pointer;color:var(--text-dim);transition:all 0.2s;}
+  .ctrl-btn:hover,.ctrl-btn.active{border-color:var(--accent-a);color:var(--accent-a);}
+  .ctrl-slider-wrap{display:flex;align-items:center;gap:8px;font-family:var(--mono);font-size:0.65rem;color:var(--text-dim);}
+  .ctrl-slider-wrap input[type=range]{width:90px;accent-color:var(--accent-a);}
+
+  /* 3D item labels (HTML overlay) */
+  .item-label-3d{position:absolute;transform:translate(-50%,-100%);pointer-events:none;background:rgba(17,19,24,0.9);border:1px solid var(--accent-warn);border-radius:5px;padding:2px 7px;font-family:var(--mono);font-size:0.62rem;color:var(--accent-warn);white-space:nowrap;transition:all 0.2s;}
+  .item-label-3d::after{content:'';position:absolute;bottom:-5px;left:50%;transform:translateX(-50%);width:1px;height:5px;background:var(--accent-warn);}
+
+  /* Log */
+  .log-entry{display:flex;gap:9px;padding:8px 0;border-bottom:1px solid var(--border);align-items:flex-start;animation:slideIn 0.3s ease;}
+  .log-icon{font-size:1.1rem;flex-shrink:0;}
+  .log-body .log-item{font-weight:700;font-size:0.78rem;}
+  .log-body .log-detail{font-size:0.68rem;color:var(--text-dim);margin-top:1px;line-height:1.4;}
+  .log-body .log-time{font-family:var(--mono);font-size:0.58rem;color:var(--text-dim);margin-top:3px;}
+  .log-arrow{color:var(--accent-warn);}
+
+  /* Depth mode badge */
+  .depth-mode-badge{font-family:var(--mono);font-size:0.58rem;padding:2px 7px;border-radius:10px;border:1px solid;color:var(--accent-b);border-color:var(--accent-b);}
+  .depth-mode-badge.opencv{color:var(--accent-warn);border-color:var(--accent-warn);}
+
+  @keyframes pulse{0%,100%{opacity:1;}50%{opacity:0.4;}}
+  #view-twin{flex:1;overflow:hidden;position:relative;background:#000;}
+  #twin-canvas{width:100%;height:100%;display:block;}
+  .twin-panel{position:absolute;bottom:0;left:0;right:0;background:rgba(10,12,16,0.88);backdrop-filter:blur(10px);border-top:1px solid var(--border);padding:10px 16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;}
+  .twin-btn{padding:6px 16px;border-radius:20px;border:1px solid var(--border);background:transparent;font-family:var(--mono);font-size:0.65rem;cursor:pointer;color:var(--text-dim);transition:all 0.2s;}
+  .twin-btn:hover{border-color:var(--accent-a);color:var(--accent-a);}
+  .twin-btn.scanning{border-color:var(--accent-b);color:var(--accent-b);animation:pulse 1s infinite;}
+  .twin-btn.frozen{border-color:var(--accent-warn);color:var(--accent-warn);}
+  .twin-stat{font-family:var(--mono);font-size:0.65rem;color:var(--text-dim);padding:0 8px;border-left:1px solid var(--border);}
+  .twin-stat span{color:var(--text);font-weight:700;}
+  .twin-overlay{position:absolute;top:12px;left:50%;transform:translateX(-50%);background:rgba(10,12,16,0.8);border:1px solid var(--border);border-radius:6px;padding:6px 14px;font-family:var(--mono);font-size:0.65rem;color:var(--text-dim);pointer-events:none;white-space:nowrap;}
+  .twin-overlay.scanning{border-color:var(--accent-b);color:var(--accent-b);}
+  .twin-overlay.frozen{border-color:var(--accent-warn);color:var(--accent-warn);}
+  @keyframes alertFlash{0%,100%{background:var(--bg);}50%{background:rgba(239,68,68,0.18);}}
+  @keyframes pinPulse{0%,100%{transform:translate(-50%,-100%) scale(1);}50%{transform:translate(-50%,-100%) scale(1.15);}}
+  .prox-panel{border-top:1px solid var(--border);flex-shrink:0;max-height:180px;overflow-y:auto;padding:10px 12px;}
+  .prox-row{display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:6px;border:1px solid var(--border);margin-bottom:5px;font-size:0.72rem;transition:all 0.3s;}
+  .prox-row.danger{border-color:var(--accent-red);animation:alertFlash 0.6s ease infinite;}
+  .prox-row.warning{border-color:var(--accent-warn);}
+  .prox-dist{margin-left:auto;font-family:var(--mono);font-size:0.7rem;font-weight:700;}
+  .prox-dist.danger{color:var(--accent-red);}
+  .prox-dist.warning{color:var(--accent-warn);}
+  .prox-dist.safe{color:var(--accent-b);}
+  .alert-banner{position:absolute;top:0;left:0;right:0;z-index:10;background:rgba(239,68,68,0.92);color:#fff;font-family:var(--mono);font-size:0.75rem;font-weight:700;text-align:center;padding:8px;letter-spacing:1px;pointer-events:none;transition:opacity 0.4s;}
+  .dist-badge{display:inline-block;font-family:var(--mono);font-size:0.6rem;padding:1px 5px;border-radius:10px;margin-left:4px;border:1px solid var(--accent-b);color:var(--accent-b);}
+  .threshold-wrap{display:flex;align-items:center;gap:8px;padding:8px 12px;border-top:1px solid var(--border);font-family:var(--mono);font-size:0.65rem;color:var(--text-dim);flex-shrink:0;}
+  .threshold-wrap input{flex:1;accent-color:var(--accent-red);}
+  @keyframes flashItem{0%{background:rgba(245,158,11,0.2);}100%{background:var(--bg);}}
+  @keyframes slideIn{from{opacity:0;transform:translateX(8px);}to{opacity:1;transform:none;}}
+  .hidden{display:none!important;}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">Smart<span>Warehouse</span></div>
+  <div class="badge live" id="conn-badge">● LIVE</div>
+  <div class="stats">
+    <div class="stat-chip"><span class="val" id="stat-items">0</span><span class="lbl">Items</span></div>
+    <div class="stat-chip"><span class="val" id="stat-events">0</span><span class="lbl">Events</span></div>
+    <div class="stat-chip"><span class="val" id="stat-fps">—</span><span class="lbl">FPS</span></div>
+  </div>
+</header>
+
+<div class="main">
+  <!-- Left: Zones -->
+  <div class="panel">
+    <div class="panel-header">📦 Zone Status</div>
+    <div class="panel-body" id="zone-panel"></div>
+    <!-- Proximity panel -->
+    <div class="panel-header" style="border-top:1px solid var(--border)">
+      <span style="color:var(--accent-red)">⚠</span> Proximity Alerts
+      <span id="prox-alert-count" style="margin-left:auto;font-family:var(--mono);font-size:0.65rem;color:var(--accent-red)"></span>
+    </div>
+    <div class="prox-panel" id="prox-panel">
+      <div style="color:var(--text-dim);font-size:0.72rem;font-style:italic">Waiting for items…</div>
+    </div>
+    <div class="threshold-wrap">
+      <span>Alert at</span>
+      <input type="range" id="threshold-slider" min="5" max="100" value="30" oninput="updateThreshold(this.value)">
+      <span id="threshold-val" style="min-width:44px">30 cm</span>
+    </div>
+  </div>
+
+  <!-- Center -->
+  <div class="center-area">
+    <div class="tab-bar">
+      <div class="tab active" data-tab="camera">📷 Camera</div>
+      <div class="tab" data-tab="map">🗺️ 2D Map</div>
+      <div class="tab" data-tab="3d">🌐 3D Spatial</div>
+      <div class="tab" data-tab="twin">🏛️ Twin</div>
+    </div>
+
+    <!-- Camera View -->
+    <div id="view-camera">
+      <div id="alert-banner" class="alert-banner" style="opacity:0">⚠ PROXIMITY ALERT</div>
+      <div id="no-signal"><div class="ns-icon">📡</div><div>Connecting…</div></div>
+      <img id="camera-feed" style="display:none" alt="camera">
+      <div class="camera-overlay" id="cam-overlay">No detections</div>
+    </div>
+
+    <!-- 2D Map -->
+    <div id="view-map" class="hidden">
+      <div class="warehouse-map" id="warehouse-map">
+        <div class="zone-divider"></div>
+        <div class="zone-region" style="left:0;right:50%;background:rgba(59,130,246,0.06)">
+          <div style="font-weight:800;font-size:0.9rem;color:var(--accent-a);margin-bottom:4px;">ZONE A</div>
+          <div style="font-family:var(--mono);font-size:1.8rem;font-weight:700;color:var(--accent-a)" id="map-count-a">0</div>
+          <div style="font-size:0.6rem;color:var(--text-dim)">items</div>
+        </div>
+        <div class="zone-region" style="left:50%;right:0;background:rgba(34,197,94,0.06)">
+          <div style="font-weight:800;font-size:0.9rem;color:var(--accent-b);margin-bottom:4px;">ZONE B</div>
+          <div style="font-family:var(--mono);font-size:1.8rem;font-weight:700;color:var(--accent-b)" id="map-count-b">0</div>
+          <div style="font-size:0.6rem;color:var(--text-dim)">items</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 3D View -->
+    <div id="view-3d" class="hidden">
+      <canvas id="three-canvas"></canvas>
+
+      <!-- Depth thumbnail -->
+      <div class="depth-thumb">
+        <img id="depth-feed" src="" alt="depth">
+        <div class="depth-thumb-label" id="depth-mode-label">DEPTH MAP · opencv</div>
+      </div>
+
+      <!-- Item HTML labels overlay -->
+      <div id="item-labels-overlay" style="position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;"></div>
+
+      <!-- Controls -->
+      <div class="three-panel">
+        <button class="ctrl-btn" onclick="resetCam()">⟳ Reset</button>
+        <button class="ctrl-btn" id="btn-wire" onclick="toggleWire()">⬡ Wireframe</button>
+        <button class="ctrl-btn" id="btn-pts" onclick="togglePoints()">· Points</button>
+        <button class="ctrl-btn" id="btn-zones" onclick="toggleZoneWalls()">▦ Zones</button>
+        <button class="ctrl-btn" id="btn-pins" onclick="togglePins()">📍 Item pins</button>
+        <div class="ctrl-slider-wrap">
+          <span>Depth</span>
+          <input type="range" id="depth-exp" min="0" max="100" value="35" oninput="setDepthExp(this.value)">
+          <span id="depth-exp-val">35%</span>
+        </div>
+        <div class="ctrl-slider-wrap">
+          <span>Smooth</span>
+          <input type="range" id="smooth-val" min="0" max="10" value="2" oninput="setSmoothDepth(this.value)">
+        </div>
+      </div>
+    </div>
+
+    <!-- Digital Twin View -->
+    <div id="view-twin" class="hidden">
+      <canvas id="twin-canvas"></canvas>
+      <div class="twin-overlay" id="twin-overlay">Press SCAN to begin capturing</div>
+      <div class="twin-panel">
+        <button class="twin-btn" id="btn-scan" onclick="twinScan()">⏺ Scan</button>
+        <button class="twin-btn" id="btn-freeze" onclick="twinFreeze()" disabled>❄ Freeze</button>
+        <button class="twin-btn" id="btn-clear" onclick="twinClear()">✕ Clear</button>
+        <div class="twin-stat">Points <span id="twin-pt-count">0</span></div>
+        <div class="twin-stat">Frames <span id="twin-frame-count">0</span></div>
+        <div class="ctrl-slider-wrap" style="margin-left:auto">
+          <span style="font-family:var(--mono);font-size:0.65rem;color:var(--text-dim)">Depth</span>
+          <input type="range" id="twin-depth-exp" min="5" max="120" value="40" oninput="twinSetDepth(this.value)" style="width:80px;accent-color:var(--accent-a)">
+          <span id="twin-depth-val" style="font-family:var(--mono);font-size:0.65rem;color:var(--text-dim);min-width:28px">40</span>
+        </div>
+        <div class="ctrl-slider-wrap">
+          <span style="font-family:var(--mono);font-size:0.65rem;color:var(--text-dim)">Size</span>
+          <input type="range" id="twin-pt-size" min="1" max="20" value="3" oninput="twinSetPtSize(this.value)" style="width:60px;accent-color:var(--accent-a)">
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Right: Log -->
+  <div class="panel" style="border-right:none;border-left:1px solid var(--border)">
+    <div class="panel-header">📋 Movement Log</div>
+    <div class="panel-body" id="log-panel">
+      <div style="color:var(--text-dim);font-size:0.72rem;font-style:italic">Waiting for detections…</div>
+    </div>
+  </div>
+</div>
+
+<script>
+// ── Tab switching ──────────────────────────────────────────────────────────
+const VIEWS = {camera:'view-camera', map:'view-map', '3d':'view-3d', twin:'view-twin'};
+let activeTab = 'camera';
+document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
+  document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
+  t.classList.add('active');
+  activeTab = t.dataset.tab;
+  Object.entries(VIEWS).forEach(([k,v]) => document.getElementById(v).classList.toggle('hidden', k !== activeTab));
+  if (activeTab === '3d') initThree();
+  if (activeTab === 'twin') initTwin();
+}));
+document.getElementById('view-camera').classList.remove('hidden');
+
+// ── WebSocket ──────────────────────────────────────────────────────────────
+let ws, lastState = null, eventCount = 0;
+
+function connect() {
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  ws = new WebSocket(`${proto}://${location.host}/ws`);
+  ws.onopen = () => { setBadge(true); };
+  ws.onmessage = e => {
+    const msg = JSON.parse(e.data);
+    if (msg.state) updateDashboard(msg.state);
+    if (msg.frame) updateCamera(msg.frame, msg.detections || []);
+    if (msg.depth) document.getElementById('depth-feed').src = 'data:image/jpeg;base64,' + msg.depth;
+    if (msg.depthMode) {
+      const lbl = document.getElementById('depth-mode-label');
+      lbl.textContent = 'DEPTH MAP · ' + msg.depthMode.toUpperCase();
+      lbl.style.color = msg.depthMode === 'midas' ? '#22c55e' : '#f59e0b';
+    }
+    if (msg.depthArray && threeReady) updateDepthMesh(msg.depthArray, msg.depthW || 160, msg.depthH || 90);
+    if (msg.depthArray && twinReady && twinScanning) twinIngestFrame(msg.frame, msg.depthArray, msg.depthW||160, msg.depthH||90);
+    document.getElementById('stat-fps').textContent = '15';
+  };
+  ws.onclose = () => { setBadge(false); setTimeout(connect, 2000); };
+}
+function setBadge(on) {
+  const b = document.getElementById('conn-badge');
+  b.className = 'badge ' + (on ? 'live' : 'offline');
+  b.textContent = on ? '● LIVE' : '○ OFFLINE';
+}
+connect();
+
+// ── Camera ─────────────────────────────────────────────────────────────────
+function updateCamera(b64, detections) {
+  const img = document.getElementById('camera-feed');
+  img.src = 'data:image/jpeg;base64,' + b64;
+  img.style.display = 'block';
+  document.getElementById('no-signal').style.display = 'none';
+  document.getElementById('cam-overlay').textContent =
+    detections.length ? detections.map(d => d.id + ' → ' + d.zone).join('  |  ') : 'No items detected';
+  if (activeTab === '3d' && threeReady) updateThreeTexture(b64);
+}
+
+// ── Dashboard ──────────────────────────────────────────────────────────────
+function updateDashboard(state) {
+  lastState = state;
+  document.getElementById('stat-items').textContent = state.total_items;
+  eventCount = state.movement_log.length;
+  document.getElementById('stat-events').textContent = eventCount;
+  renderZonePanel(state);
+  renderMapView(state);
+  renderLog(state.movement_log);
+  if (activeTab === '3d' && threeReady) updateItemPins(state.items);
+}
+
+function renderZonePanel(state) {
+  const colors = {'ZONE-A':'var(--accent-a)','ZONE-B':'var(--accent-b)'};
+  let html = '';
+  for (const [zid, z] of Object.entries(state.zones)) {
+    const col = colors[zid] || 'var(--accent-warn)';
+    html += `<div class="zone-card"><div class="zone-header">
+      <div class="zone-dot" style="background:${col}"></div>
+      <div class="zone-name">${z.name}</div>
+      <div class="zone-count">${z.item_count} item${z.item_count!==1?'s':''}</div>
+    </div><div class="zone-items">`;
+    if (!z.items.length) { html += `<div class="empty-zone">— empty —</div>`; }
+    else z.items.forEach(item => {
+      html += `<div class="item-chip"><span>${item.icon}</span>
+        <span class="item-name">${item.name}</span>
+        <span style="font-family:var(--mono);font-size:0.6rem;color:var(--text-dim)">${item.sku}</span>
+        <span class="item-time">${timeAgo(item.last_seen)}</span></div>`;
+    });
+    html += `</div></div>`;
+  }
+  document.getElementById('zone-panel').innerHTML = html;
+}
+
+function renderMapView(state) {
+  document.getElementById('map-count-a').textContent = state.zones['ZONE-A']?.item_count ?? 0;
+  document.getElementById('map-count-b').textContent = state.zones['ZONE-B']?.item_count ?? 0;
+  document.querySelectorAll('.map-item-marker').forEach(el => el.remove());
+  const map = document.getElementById('warehouse-map');
+  state.items.forEach(item => {
+    const seed = item.id.charCodeAt(item.id.length-1);
+    const baseX = item.zone === 'ZONE-A' ? 10+(seed%35) : 55+(seed%35);
+    const baseY = 20+(seed%55);
+    const m = document.createElement('div');
+    m.className = 'map-item-marker';
+    m.style.left = baseX+'%'; m.style.top = baseY+'%';
+    m.innerHTML = `${item.icon} ${item.name}`;
+    m.title = item.id;
+    map.appendChild(m);
+  });
+}
+
+let renderedLogLen = 0;
+function renderLog(log) {
+  if (log.length === renderedLogLen) return;
+  renderedLogLen = log.length;
+  let html = '';
+  log.slice(0,30).forEach(e => {
+    const ts = new Date(e.timestamp).toLocaleTimeString();
+    html += `<div class="log-entry"><div class="log-icon">${e.icon}</div><div class="log-body">
+      <div class="log-item">${e.item_name}</div>
+      <div class="log-detail">${e.type==='first_seen'
+        ? 'First seen in <strong>'+e.to_zone_name+'</strong>'
+        : e.from_zone_name+' <span class="log-arrow">→</span> <strong>'+e.to_zone_name+'</strong>'
+      }</div>
+      <div class="log-time">${ts}</div>
+    </div></div>`;
+  });
+  document.getElementById('log-panel').innerHTML = html ||
+    '<div style="color:var(--text-dim);font-size:0.72rem;font-style:italic">Waiting…</div>';
+}
+
+function timeAgo(iso) {
+  const s = Math.floor((Date.now()-new Date(iso))/1000);
+  if (s<5) return 'now'; if (s<60) return s+'s'; return Math.floor(s/60)+'m';
+}
+setInterval(() => { if (lastState) renderZonePanel(lastState); }, 10000);
+
+// ──────────────────────────────────────────────────────────────────────────
+// THREE.JS 3D SCENE
+// ──────────────────────────────────────────────────────────────────────────
+let threeReady = false;
+let renderer, scene, camera3d, planeMesh, pointsMesh;
+let zoneWallA, zoneWallB, zoneWallsVisible = true;
+let pinsVisible = true;
+let wireMode = false, ptsMode = false;
+let depthExp = 0.35, smoothDepth = 2;
+let orbitActive = false, orbitStart = {x:0,y:0}, camStart = {x:0,y:0,z:0};
+const PIN_MESHES = {};  // item_id → {sphere, line}
+let texCanvas, texCtx, planeTexture;
+
+const PLANE_W = 3.2, PLANE_H = 1.8;
+const DEPTH_COLS = 160, DEPTH_ROWS = 90;
+const VERTS_X = 64, VERTS_Y = 36;
+
+function initThree() {
+  if (threeReady) return;
+  const canvas = document.getElementById('three-canvas');
+  const cont = document.getElementById('view-3d');
+
+  renderer = new THREE.WebGLRenderer({canvas, antialias:true, alpha:false});
+  renderer.setSize(cont.offsetWidth, cont.offsetHeight - 50); // leave room for panel
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setClearColor(0x0a0c10, 1);
+
+  scene = new THREE.Scene();
+  scene.fog = new THREE.Fog(0x0a0c10, 8, 20);
+
+  camera3d = new THREE.PerspectiveCamera(55, cont.offsetWidth / (cont.offsetHeight - 50), 0.01, 50);
+  camera3d.position.set(0, 0.4, 3.2);
+  camera3d.lookAt(0, 0, 0);
+
+  // Lighting
+  scene.add(new THREE.AmbientLight(0xffffff, 0.7));
+  const dLight = new THREE.DirectionalLight(0x3b82f6, 0.5);
+  dLight.position.set(2, 3, 2);
+  scene.add(dLight);
+  const dLight2 = new THREE.DirectionalLight(0x22c55e, 0.3);
+  dLight2.position.set(-2, 1, -1);
+  scene.add(dLight2);
+
+  // Grid
+  const grid = new THREE.GridHelper(12, 24, 0x1f2535, 0x1f2535);
+  grid.position.y = -1.0;
+  scene.add(grid);
+
+  // Camera feed plane (displaced mesh)
+  const geo = new THREE.PlaneGeometry(PLANE_W, PLANE_H, VERTS_X, VERTS_Y);
+  texCanvas = document.createElement('canvas');
+  texCanvas.width = 640; texCanvas.height = 360;
+  texCtx = texCanvas.getContext('2d');
+  planeTexture = new THREE.CanvasTexture(texCanvas);
+
+  const mat = new THREE.MeshStandardMaterial({
+    map: planeTexture,
+    side: THREE.DoubleSide,
+    roughness: 0.8,
+    metalness: 0.0,
+  });
+  planeMesh = new THREE.Mesh(geo, mat);
+  scene.add(planeMesh);
+
+  // Points cloud (hidden by default)
+  const ptsMat = new THREE.PointsMaterial({
+    map: planeTexture, size: 0.018, sizeAttenuation: true,
+    vertexColors: false, transparent: true, opacity: 0.9
+  });
+  pointsMesh = new THREE.Points(geo, ptsMat);
+  pointsMesh.visible = false;
+  scene.add(pointsMesh);
+
+  // Zone wall A (blue, left half)
+  zoneWallA = makeZoneWall(-PLANE_W/4, 0x3b82f6);
+  zoneWallB = makeZoneWall( PLANE_W/4, 0x22c55e);
+
+  setupOrbit(canvas);
+  threeReady = true;
+  renderLoop();
+}
+
+function makeZoneWall(x, color) {
+  const geo = new THREE.PlaneGeometry(PLANE_W/2 - 0.04, PLANE_H);
+  const mat = new THREE.MeshBasicMaterial({color, transparent:true, opacity:0.07, side:THREE.DoubleSide, depthWrite:false});
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.set(x, 0, -0.05);
+  scene.add(mesh);
+
+  // Edge wireframe
+  const edges = new THREE.EdgesGeometry(geo);
+  const edgeMat = new THREE.LineBasicMaterial({color, transparent:true, opacity:0.25});
+  const lines = new THREE.LineSegments(edges, edgeMat);
+  lines.position.set(x, 0, -0.05);
+  scene.add(lines);
+
+  // Label sprite (zone divider line)
+  const divGeo = new THREE.PlaneGeometry(0.015, PLANE_H);
+  const divMat = new THREE.MeshBasicMaterial({color:0x444455, transparent:true, opacity:0.5, side:THREE.DoubleSide});
+  const divider = new THREE.Mesh(divGeo, divMat);
+  divider.position.set(0, 0, -0.03);
+  scene.add(divider);
+
+  return {mesh, lines};
+}
+
+// ── Depth mesh displacement ──────────────────────────────────────────────
+let currentDepthSmoothed = new Float32Array(DEPTH_ROWS * DEPTH_COLS).fill(0.5);
+let targetDepth = new Float32Array(DEPTH_ROWS * DEPTH_COLS).fill(0.5);
+
+function updateDepthMesh(b64arr, dW, dH) {
+  // Decode base64 float32 array
+  const binary = atob(b64arr);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  const floats = new Float32Array(bytes.buffer);
+
+  // Resize from (dH x dW) to (DEPTH_ROWS x DEPTH_COLS) if needed
+  if (floats.length === DEPTH_ROWS * DEPTH_COLS) {
+    targetDepth.set(floats);
+  } else {
+    // Simple nearest-neighbour resize
+    for (let r = 0; r < DEPTH_ROWS; r++) {
+      for (let c = 0; c < DEPTH_COLS; c++) {
+        const sr = Math.floor(r * dH / DEPTH_ROWS);
+        const sc = Math.floor(c * dW / DEPTH_COLS);
+        targetDepth[r * DEPTH_COLS + c] = floats[sr * dW + sc];
+      }
+    }
+  }
+}
+
+function applyDepthToMesh() {
+  if (!planeMesh) return;
+  const alpha = 0.12 + (smoothDepth * 0.04); // lerp speed based on smooth setting (inverted)
+  const lerpSpeed = Math.max(0.05, 0.25 - smoothDepth * 0.02);
+
+  // Lerp toward target
+  for (let i = 0; i < currentDepthSmoothed.length; i++) {
+    currentDepthSmoothed[i] += (targetDepth[i] - currentDepthSmoothed[i]) * lerpSpeed;
+  }
+
+  const pos = planeMesh.geometry.attributes.position;
+  const vx = VERTS_X + 1, vy = VERTS_Y + 1;
+
+  for (let row = 0; row < vy; row++) {
+    for (let col = 0; col < vx; col++) {
+      const vIdx = row * vx + col;
+      // Map vertex to depth map coords
+      const dc = Math.min(Math.floor(col * DEPTH_COLS / vx), DEPTH_COLS - 1);
+      const dr = Math.min(Math.floor(row * DEPTH_ROWS / vy), DEPTH_ROWS - 1);
+      const dIdx = dr * DEPTH_COLS + dc;
+      const d = currentDepthSmoothed[dIdx];
+
+      // Z displacement: near (d≈1) pushes forward (positive Z toward viewer)
+      pos.setZ(vIdx, (d - 0.5) * depthExp * 2.0);
+    }
+  }
+  pos.needsUpdate = true;
+  planeMesh.geometry.computeVertexNormals();
+
+  // Sync points mesh
+  pointsMesh.geometry.attributes.position.needsUpdate = true;
+}
+
+// ── Camera texture update ────────────────────────────────────────────────
+function updateThreeTexture(b64) {
+  const img = new Image();
+  img.onload = () => {
+    texCtx.drawImage(img, 0, 0, 640, 360);
+    planeTexture.needsUpdate = true;
+  };
+  img.src = 'data:image/jpeg;base64,' + b64;
+}
+
+// ── Item pin markers ─────────────────────────────────────────────────────
+const PIN_COLOR_A = 0x3b82f6, PIN_COLOR_B = 0x22c55e;
+
+function updateItemPins(items) {
+  const overlay = document.getElementById('item-labels-overlay');
+  // Hide all existing pins
+  Object.values(PIN_MESHES).forEach(p => { p.sphere.visible = false; });
+  overlay.innerHTML = '';
+  if (!pinsVisible) return;
+
+  items.forEach(item => {
+    const cx = item.bbox?.cx ?? 0.5;  // normalised 0-1
+    const cy = item.bbox?.cy ?? 0.5;
+
+    // Convert normalised frame coords to 3D plane coords
+    const px = (cx - 0.5) * PLANE_W;
+    const py = -(cy - 0.5) * PLANE_H;
+
+    // Sample depth at this position
+    const dc = Math.min(Math.floor(cx * DEPTH_COLS), DEPTH_COLS-1);
+    const dr = Math.min(Math.floor(cy * DEPTH_ROWS), DEPTH_ROWS-1);
+    const pz = (currentDepthSmoothed[dr * DEPTH_COLS + dc] - 0.5) * depthExp * 2.0 + 0.12;
+
+    const color = item.zone === 'ZONE-A' ? PIN_COLOR_A : PIN_COLOR_B;
+
+    if (!PIN_MESHES[item.id]) {
+      const sGeo = new THREE.SphereGeometry(0.055, 12, 8);
+      const sMat = new THREE.MeshStandardMaterial({color, emissive:color, emissiveIntensity:0.5});
+      const sphere = new THREE.Mesh(sGeo, sMat);
+
+      const lGeo = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(0,0,0), new THREE.Vector3(0,-0.18,0)
+      ]);
+      const lMat = new THREE.LineBasicMaterial({color, opacity:0.6, transparent:true});
+      const line = new THREE.Line(lGeo, lMat);
+
+      scene.add(sphere); scene.add(line);
+      PIN_MESHES[item.id] = {sphere, line};
+    }
+
+    const pin = PIN_MESHES[item.id];
+    pin.sphere.position.set(px, py + 0.22, pz);
+    pin.sphere.visible = true;
+    pin.sphere.material.color.setHex(color);
+    pin.sphere.material.emissive.setHex(color);
+    pin.line.position.set(px, py + 0.22, pz);
+    pin.line.visible = true;
+
+    // Project to screen for HTML label
+    const pos3d = new THREE.Vector3(px, py + 0.22, pz);
+    const cont = document.getElementById('view-3d');
+    const w = cont.offsetWidth, h = cont.offsetHeight - 50;
+    pos3d.project(camera3d);
+    const sx = (pos3d.x * 0.5 + 0.5) * w;
+    const sy = (-pos3d.y * 0.5 + 0.5) * h;
+
+    if (sx > 0 && sx < w && sy > 0 && sy < h-50) {
+      const lbl = document.createElement('div');
+      lbl.className = 'item-label-3d';
+      lbl.style.left = sx + 'px';
+      lbl.style.top = sy + 'px';
+      lbl.style.borderColor = item.zone === 'ZONE-A' ? '#3b82f6' : '#22c55e';
+      lbl.style.color = item.zone === 'ZONE-A' ? '#3b82f6' : '#22c55e';
+      lbl.textContent = item.icon + ' ' + item.name;
+      overlay.appendChild(lbl);
+    }
+  });
+}
+
+// ── Render loop ──────────────────────────────────────────────────────────
+let animId;
+function renderLoop() {
+  animId = requestAnimationFrame(renderLoop);
+  applyDepthToMesh();
+  renderer.render(scene, camera3d);
+  // Update label positions
+  if (lastState && pinsVisible) updateItemPins(lastState.items);
+}
+
+// ── Controls ─────────────────────────────────────────────────────────────
+function resetCam() {
+  camera3d.position.set(0, 0.4, 3.2);
+  camera3d.lookAt(0, 0, 0);
+}
+
+function toggleWire() {
+  wireMode = !wireMode;
+  planeMesh.material.wireframe = wireMode;
+  document.getElementById('btn-wire').classList.toggle('active', wireMode);
+}
+
+function togglePoints() {
+  ptsMode = !ptsMode;
+  planeMesh.visible = !ptsMode;
+  pointsMesh.visible = ptsMode;
+  document.getElementById('btn-pts').classList.toggle('active', ptsMode);
+}
+
+function toggleZoneWalls() {
+  zoneWallsVisible = !zoneWallsVisible;
+  [zoneWallA, zoneWallB].forEach(w => {
+    if (w) { w.mesh.visible = zoneWallsVisible; w.lines.visible = zoneWallsVisible; }
+  });
+  document.getElementById('btn-zones').classList.toggle('active', zoneWallsVisible);
+}
+
+function togglePins() {
+  pinsVisible = !pinsVisible;
+  Object.values(PIN_MESHES).forEach(p => { p.sphere.visible = pinsVisible; p.line.visible = pinsVisible; });
+  document.getElementById('item-labels-overlay').innerHTML = '';
+  document.getElementById('btn-pins').classList.toggle('active', !pinsVisible);
+}
+
+function setDepthExp(v) {
+  depthExp = v / 100 * 2.0; // 0-2 range
+  document.getElementById('depth-exp-val').textContent = v + '%';
+}
+
+function setSmoothDepth(v) {
+  smoothDepth = parseInt(v);
+}
+
+// ── Orbit controls ───────────────────────────────────────────────────────
+function setupOrbit(canvas) {
+  let startTheta = 0, startPhi = 0, theta = 0, phi = 0.12;
+  let startDist = 3.2, dist = 3.2;
+
+  function toCart() {
+    camera3d.position.x = dist * Math.sin(theta) * Math.cos(phi);
+    camera3d.position.y = dist * Math.sin(phi) + 0.1;
+    camera3d.position.z = dist * Math.cos(theta) * Math.cos(phi);
+    camera3d.lookAt(0, 0, 0);
+  }
+
+  canvas.addEventListener('mousedown', e => {
+    orbitActive = true;
+    orbitStart = {x: e.clientX, y: e.clientY};
+    startTheta = theta; startPhi = phi;
+  });
+  canvas.addEventListener('mousemove', e => {
+    if (!orbitActive) return;
+    theta = startTheta - (e.clientX - orbitStart.x) * 0.008;
+    phi = Math.max(-1.2, Math.min(1.2, startPhi + (e.clientY - orbitStart.y) * 0.008));
+    toCart();
+  });
+  canvas.addEventListener('mouseup', () => orbitActive = false);
+  canvas.addEventListener('mouseleave', () => orbitActive = false);
+  canvas.addEventListener('wheel', e => {
+    dist = Math.max(0.5, Math.min(8, dist + e.deltaY * 0.005));
+    toCart();
+    e.preventDefault();
+  }, {passive:false});
+
+  // Touch support
+  let lastTouch = null;
+  canvas.addEventListener('touchstart', e => {
+    if (e.touches.length === 1) { orbitActive = true; orbitStart = {x:e.touches[0].clientX, y:e.touches[0].clientY}; startTheta=theta; startPhi=phi; }
+  });
+  canvas.addEventListener('touchmove', e => {
+    if (e.touches.length === 1 && orbitActive) {
+      theta = startTheta - (e.touches[0].clientX - orbitStart.x) * 0.008;
+      phi = Math.max(-1.2, Math.min(1.2, startPhi + (e.touches[0].clientY - orbitStart.y) * 0.008));
+      toCart();
+    }
+    e.preventDefault();
+  }, {passive:false});
+  canvas.addEventListener('touchend', () => orbitActive = false);
+}
+
+// ── Resize handler ───────────────────────────────────────────────────────
+window.addEventListener('resize', () => {
+  if (!threeReady) return;
+  const cont = document.getElementById('view-3d');
+  const w = cont.offsetWidth, h = cont.offsetHeight - 50;
+  renderer.setSize(w, h);
+  camera3d.aspect = w / h;
+  camera3d.updateProjectionMatrix();
+});
+
+// ── Proximity & Distance ─────────────────────────────────────────────────
+let proximityThreshold = 30;   // cm, matches server default
+let clientThreshold = 30;      // local slider override
+let alertActive = false;
+let alertTimeout = null;
+let beepCtx = null;
+
+function getAudioCtx() {
+  if (!beepCtx) beepCtx = new (window.AudioContext || window.webkitAudioContext)();
+  return beepCtx;
+}
+
+function beep(freq = 880, dur = 0.18, vol = 0.4) {
+  try {
+    const ctx = getAudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.connect(gain); gain.connect(ctx.destination);
+    osc.frequency.value = freq;
+    osc.type = 'square';
+    gain.gain.setValueAtTime(vol, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + dur);
+    osc.start(ctx.currentTime);
+    osc.stop(ctx.currentTime + dur);
+  } catch(e) {}
+}
+
+function alertBeepPattern() {
+  beep(1040, 0.12, 0.5);
+  setTimeout(() => beep(880, 0.12, 0.5), 160);
+  setTimeout(() => beep(1040, 0.12, 0.5), 320);
+}
+
+function triggerAlert(pairs) {
+  const banner = document.getElementById('alert-banner');
+  const names = pairs.map(p => p.a_name + ' ↔ ' + p.b_name + ' (' + p.distance_cm + 'cm)').join('  |  ');
+  banner.textContent = '⚠ PROXIMITY ALERT  ' + names;
+  banner.style.opacity = '1';
+  if (!alertActive) {
+    alertActive = true;
+    alertBeepPattern();
+  }
+  clearTimeout(alertTimeout);
+  alertTimeout = setTimeout(() => {
+    banner.style.opacity = '0';
+    alertActive = false;
+  }, 2000);
+}
+
+function renderProximityPanel(pairs, threshold) {
+  const panel = document.getElementById('prox-panel');
+  const alertPairs = pairs.filter(p => p.distance_cm < threshold);
+  const countEl = document.getElementById('prox-alert-count');
+  countEl.textContent = alertPairs.length > 0 ? alertPairs.length + ' ALERT' + (alertPairs.length>1?'S':'') : '';
+
+  if (!pairs.length) {
+    panel.innerHTML = '<div style="color:var(--text-dim);font-size:0.72rem;font-style:italic">Need 2+ items in frame…</div>';
+    return;
+  }
+
+  // Sort: alerts first, then by distance
+  const sorted = [...pairs].sort((a,b) => a.distance_cm - b.distance_cm);
+  let html = '';
+  sorted.forEach(p => {
+    const isDanger = p.distance_cm < threshold;
+    const isWarn   = p.distance_cm < threshold * 1.5;
+    const cls = isDanger ? 'danger' : isWarn ? 'warning' : '';
+    const distCls = isDanger ? 'danger' : isWarn ? 'warning' : 'safe';
+    html += '<div class="prox-row ' + cls + '">'
+         + '<span>' + p.a_icon + '</span>'
+         + '<span style="font-weight:600">' + p.a_name + '</span>'
+         + '<span style="color:var(--text-dim)">↔</span>'
+         + '<span>' + p.b_icon + '</span>'
+         + '<span style="font-weight:600">' + p.b_name + '</span>'
+         + '<span class="prox-dist ' + distCls + '">' + p.distance_cm + ' cm</span>'
+         + '</div>';
+  });
+  panel.innerHTML = html;
+
+  // Trigger alert if any pair breaches threshold
+  if (alertPairs.length > 0) triggerAlert(alertPairs);
+}
+
+function updateThreshold(v) {
+  clientThreshold = parseInt(v);
+  document.getElementById('threshold-val').textContent = v + ' cm';
+}
+
+// Update camera overlay to show distance badges
+function updateCameraOverlayWithDist(detections) {
+  if (!detections || !detections.length) return;
+  const overlay = document.getElementById('cam-overlay');
+  overlay.textContent = detections
+    .map(d => d.id + (d.dist_cm ? ' · ' + d.dist_cm + 'cm' : ''))
+    .join('  |  ');
+}
+
+// Update item pin labels in 3D to show distance
+const _origUpdateItemPins = typeof updateItemPins === 'function' ? updateItemPins : null;
+
+// ── Hook into WS message handler ─────────────────────────────────────────
+const _origOnMessage = ws.onmessage;
+// Extend the existing handler — re-wire after connect() runs
+function extendWsHandler() {
+  if (!ws) return;
+  const prev = ws.onmessage;
+  ws.onmessage = e => {
+    if (prev) prev(e);
+    try {
+      const msg = JSON.parse(e.data);
+      if (msg.proximityPairs !== undefined) {
+        const threshold = clientThreshold;
+        renderProximityPanel(msg.proximityPairs, threshold);
+      }
+      if (msg.detections) updateCameraOverlayWithDist(msg.detections);
+    } catch(_) {}
+  };
+}
+// Patch connect() to re-extend handler each reconnect
+const _origConnect = connect;
+// We call extendWsHandler after short delay to let connect() finish
+setTimeout(extendWsHandler, 500);
+// Also patch ws.onopen to re-extend on reconnect
+const _checkExtend = setInterval(() => {
+  if (ws && ws.onmessage && !ws._extended) {
+    extendWsHandler();
+    ws._extended = true;
+  }
+}, 800);
+
+// ── QR size calibration hint ──────────────────────────────────────────────
+console.info('[SmartWarehouse] QR real size default: 8cm.');
+
+// ══════════════════════════════════════════════════════════════════════════
+// DIGITAL TWIN ENGINE
+// ══════════════════════════════════════════════════════════════════════════
+let twinReady = false, twinScanning = false, twinFrozen = false;
+let twinRenderer, twinScene, twinCam, twinPoints;
+let twinPositions = [], twinColors = [];
+let twinFrameCount = 0, twinPtCount = 0;
+let twinDepthExp = 0.40, twinPtSize = 3;
+let twinOrbitActive = false, twinOrbitStart = {x:0,y:0};
+let twinTheta = 0, twinPhi = 0.2, twinDist = 4.0;
+const TWIN_SAMPLE = 4;   // sample every Nth pixel (4 = 160/4 x 90/4 = 40x22 = 880 pts/frame)
+const MAX_PTS = 800000;  // safety cap
+
+function initTwin() {
+  if (twinReady) return;
+  const canvas = document.getElementById('twin-canvas');
+  const cont = document.getElementById('view-twin');
+  const W = cont.offsetWidth, H = cont.offsetHeight - 50;
+
+  twinRenderer = new THREE.WebGLRenderer({canvas, antialias:false});
+  twinRenderer.setSize(W, H);
+  twinRenderer.setClearColor(0x060810, 1);
+
+  twinScene = new THREE.Scene();
+  twinScene.fog = new THREE.FogExp2(0x060810, 0.04);
+
+  twinCam = new THREE.PerspectiveCamera(60, W/H, 0.01, 80);
+  twinCam.position.set(0, 0.5, 4);
+  twinCam.lookAt(0, 0, 0);
+
+  // Axis helper (faint)
+  twinScene.add(new THREE.GridHelper(20, 40, 0x1a1f2e, 0x1a1f2e));
+
+  // Empty points object — geometry rebuilt on each ingest
+  const geo = new THREE.BufferGeometry();
+  const mat = new THREE.PointsMaterial({
+    vertexColors: true,
+    size: twinPtSize * 0.005,
+    sizeAttenuation: true,
+    transparent: true,
+    opacity: 0.92,
+  });
+  twinPoints = new THREE.Points(geo, mat);
+  twinScene.add(twinPoints);
+
+  twinSetupOrbit(canvas);
+  twinReady = true;
+  twinRenderLoop();
+  console.log('[Twin] initialized');
+}
+
+function twinRenderLoop() {
+  requestAnimationFrame(twinRenderLoop);
+  if (twinRenderer && twinScene && twinCam) {
+    twinRenderer.render(twinScene, twinCam);
+  }
+}
+
+// ── Ingest one frame ─────────────────────────────────────────────────────
+function twinIngestFrame(frameB64, depthB64, dW, dH) {
+  if (!twinScanning || twinFrozen) return;
+  if (twinPtCount >= MAX_PTS) { twinFreeze(); return; }
+
+  // Decode depth float32 array
+  const binary = atob(depthB64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  const depth = new Float32Array(bytes.buffer);
+
+  // Decode colour from frame into an offscreen canvas
+  const img = new Image();
+  img.onload = () => {
+    const oc = document.createElement('canvas');
+    oc.width = dW; oc.height = dH;
+    const oc2 = oc.getContext('2d');
+    oc2.drawImage(img, 0, 0, dW, dH);
+    const pixels = oc2.getImageData(0, 0, dW, dH).data;
+
+    // Sample every TWIN_SAMPLE pixels
+    for (let row = 0; row < dH; row += TWIN_SAMPLE) {
+      for (let col = 0; col < dW; col += TWIN_SAMPLE) {
+        const idx = row * dW + col;
+        const d = depth[idx];
+        if (d < 0.05) continue;   // skip far background
+
+        // 3D position: map col/row to plane coords, z from depth
+        const x = (col / dW - 0.5) * 3.2;
+        const y = -(row / dH - 0.5) * 1.8;
+        const z = (d - 0.5) * twinDepthExp * 2.0;
+
+        twinPositions.push(x, y, z);
+
+        // Colour from pixel
+        const pi = idx * 4;
+        twinColors.push(pixels[pi]/255, pixels[pi+1]/255, pixels[pi+2]/255);
+        twinPtCount++;
+      }
+    }
+
+    twinFrameCount++;
+    document.getElementById('twin-pt-count').textContent = twinPtCount.toLocaleString();
+    document.getElementById('twin-frame-count').textContent = twinFrameCount;
+
+    // Rebuild geometry (batched — every 3 frames to avoid thrashing)
+    if (twinFrameCount % 3 === 0) twinRebuildGeometry();
+
+    // Update overlay
+    const ov = document.getElementById('twin-overlay');
+    ov.textContent = 'SCANNING  ' + twinPtCount.toLocaleString() + ' pts  |  pan slowly for best results';
+    ov.className = 'twin-overlay scanning';
+  };
+  img.src = 'data:image/jpeg;base64,' + frameB64;
+}
+
+function twinRebuildGeometry() {
+  if (!twinPoints || twinPositions.length === 0) return;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(twinPositions), 3));
+  geo.setAttribute('color',    new THREE.Float32BufferAttribute(new Float32Array(twinColors), 3));
+  const old = twinPoints.geometry;
+  twinPoints.geometry = geo;
+  old.dispose();
+}
+
+// ── Controls ─────────────────────────────────────────────────────────────
+function twinScan() {
+  if (!twinReady) initTwin();
+  twinScanning = true;
+  twinFrozen = false;
+  document.getElementById('btn-scan').className = 'twin-btn scanning';
+  document.getElementById('btn-scan').textContent = '⏺ Scanning…';
+  document.getElementById('btn-freeze').disabled = false;
+  const ov = document.getElementById('twin-overlay');
+  ov.textContent = 'SCANNING — pan the camera slowly across the scene';
+  ov.className = 'twin-overlay scanning';
+}
+
+function twinFreeze() {
+  twinScanning = false;
+  twinFrozen = true;
+  twinRebuildGeometry();  // final rebuild
+  document.getElementById('btn-scan').className = 'twin-btn';
+  document.getElementById('btn-scan').textContent = '⏺ Scan';
+  document.getElementById('btn-freeze').className = 'twin-btn frozen';
+  document.getElementById('btn-freeze').textContent = '❄ Frozen';
+  const ov = document.getElementById('twin-overlay');
+  ov.textContent = 'FROZEN  ' + twinPtCount.toLocaleString() + ' pts  |  drag to orbit  |  scroll to zoom';
+  ov.className = 'twin-overlay frozen';
+}
+
+function twinClear() {
+  twinPositions = []; twinColors = [];
+  twinPtCount = 0; twinFrameCount = 0;
+  twinScanning = false; twinFrozen = false;
+  if (twinPoints) {
+    twinPoints.geometry.dispose();
+    twinPoints.geometry = new THREE.BufferGeometry();
+  }
+  document.getElementById('twin-pt-count').textContent = '0';
+  document.getElementById('twin-frame-count').textContent = '0';
+  document.getElementById('btn-scan').className = 'twin-btn';
+  document.getElementById('btn-scan').textContent = '⏺ Scan';
+  document.getElementById('btn-freeze').className = 'twin-btn';
+  document.getElementById('btn-freeze').textContent = '❄ Freeze';
+  document.getElementById('btn-freeze').disabled = true;
+  const ov = document.getElementById('twin-overlay');
+  ov.textContent = 'Press SCAN to begin capturing';
+  ov.className = 'twin-overlay';
+}
+
+function twinSetDepth(v) {
+  twinDepthExp = v / 100;
+  document.getElementById('twin-depth-val').textContent = v;
+}
+
+function twinSetPtSize(v) {
+  twinPtSize = parseInt(v);
+  if (twinPoints) twinPoints.material.size = twinPtSize * 0.005;
+}
+
+// ── Orbit ────────────────────────────────────────────────────────────────
+function twinSetupOrbit(canvas) {
+  let startTheta = 0, startPhi = 0;
+
+  function twinToCart() {
+    twinCam.position.x = twinDist * Math.sin(twinTheta) * Math.cos(twinPhi);
+    twinCam.position.y = twinDist * Math.sin(twinPhi) + 0.2;
+    twinCam.position.z = twinDist * Math.cos(twinTheta) * Math.cos(twinPhi);
+    twinCam.lookAt(0, 0, 0);
+  }
+
+  canvas.addEventListener('mousedown', e => {
+    twinOrbitActive = true;
+    twinOrbitStart = {x: e.clientX, y: e.clientY};
+    startTheta = twinTheta; startPhi = twinPhi;
+  });
+  canvas.addEventListener('mousemove', e => {
+    if (!twinOrbitActive) return;
+    twinTheta = startTheta - (e.clientX - twinOrbitStart.x) * 0.008;
+    twinPhi = Math.max(-1.3, Math.min(1.3, startPhi + (e.clientY - twinOrbitStart.y) * 0.008));
+    twinToCart();
+  });
+  canvas.addEventListener('mouseup', () => twinOrbitActive = false);
+  canvas.addEventListener('mouseleave', () => twinOrbitActive = false);
+  canvas.addEventListener('wheel', e => {
+    twinDist = Math.max(0.3, Math.min(12, twinDist + e.deltaY * 0.005));
+    twinToCart();
+    e.preventDefault();
+  }, {passive:false});
+
+  // Touch
+  canvas.addEventListener('touchstart', e => {
+    if (e.touches.length===1) { twinOrbitActive=true; twinOrbitStart={x:e.touches[0].clientX,y:e.touches[0].clientY}; startTheta=twinTheta; startPhi=twinPhi; }
+  });
+  canvas.addEventListener('touchmove', e => {
+    if (e.touches.length===1 && twinOrbitActive) {
+      twinTheta = startTheta - (e.touches[0].clientX - twinOrbitStart.x)*0.008;
+      twinPhi = Math.max(-1.3, Math.min(1.3, startPhi + (e.touches[0].clientY - twinOrbitStart.y)*0.008));
+      twinToCart();
+    }
+    e.preventDefault();
+  }, {passive:false});
+  canvas.addEventListener('touchend', () => twinOrbitActive = false);
+}
+
+window.addEventListener('resize', () => {
+  if (!twinReady) return;
+  const cont = document.getElementById('view-twin');
+  const W = cont.offsetWidth, H = cont.offsetHeight - 50;
+  twinRenderer.setSize(W, H);
+  twinCam.aspect = W/H;
+  twinCam.updateProjectionMatrix();
+});
+
+</script>
+</body>
+</html>
